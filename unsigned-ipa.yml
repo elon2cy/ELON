@@ -1,0 +1,72 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate --spec project.yml --project Reloc.xcodeproj
+          xcodebuild -list -project Reloc.xcodeproj
+
+      - name: Build device app without code signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/RelocDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/RelocDerivedData/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$APP_PATH" || {
+            echo "Build output not found: $APP_PATH"
+            find "$RUNNER_TEMP/RelocDerivedData/Build/Products" -maxdepth 3 -print || true
+            exit 1
+          }
+
+          PACKAGE_DIR="$RUNNER_TEMP/RelocIPAPackage"
+          mkdir -p "$PACKAGE_DIR/Payload"
+          ditto "$APP_PATH" "$PACKAGE_DIR/Payload/Reloc.app"
+          (cd "$PACKAGE_DIR" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Reloc-1.0.7-Hi-ELON-unsigned.ipa" Payload)
+
+          test -s "$GITHUB_WORKSPACE/Reloc-1.0.7-Hi-ELON-unsigned.ipa"
+          unzip -l "$GITHUB_WORKSPACE/Reloc-1.0.7-Hi-ELON-unsigned.ipa" | head -30
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-1.0.7-Hi-ELON-unsigned-IPA
+          path: Reloc-1.0.7-Hi-ELON-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
